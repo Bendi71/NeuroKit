@@ -3,7 +3,6 @@ import numpy as np
 from .activation import Activation
 from .layer import Layer
 
-# FIXME: Fix backward propagation for Conv
 
 class Conv(Layer):
     def __init__(self, input_shape: tuple[int, int, int], kernel_size: int, depth: int, activation: Activation):
@@ -33,28 +32,48 @@ class Conv(Layer):
     def compute_gradient(self, output_gradient, optimizer):
         kernel_size = self.kernels.shape[2]
 
-        biases_gradient = np.sum(output_gradient, axis=(0, 2, 3))[:, np.newaxis, np.newaxis] / (
-                    self.input.shape[0] * self.input.shape[2] * self.input.shape[3])
+        # Compute biases gradient (average over batch, height, and width)
+        biases_gradient = np.sum(output_gradient, axis=(0, 2, 3), keepdims=True) / (
+                    self.input.shape[0] * output_gradient.shape[2] * output_gradient.shape[3])
+        # Remove batch dimension to match biases shape (depth, 1, 1)
+        biases_gradient = biases_gradient[0]
 
-        patches = self.extract_patches(self.input,
-                                       kernel_size)
-        output_gradient_exp = output_gradient[:, :, :, :, np.newaxis, np.newaxis]
+        # Compute kernels gradient
+        # patches: (batch, input_depth, output_h, output_w, K, K)
+        # output_gradient: (batch, output_depth, output_h, output_w)
+        # kernels_gradient should be: (output_depth, input_depth, K, K)
 
-        kernels_gradient = np.sum(
-            patches[:, np.newaxis, :, :, :, :, :] * output_gradient_exp[:, :, np.newaxis, :, :, :, :], axis=(0, 3, 4)
-        ) / (self.input.shape[0] * self.input.shape[2] * self.input.shape[3])
+        patches = self.extract_patches(self.input, kernel_size)
+        # Use einsum for clarity and performance
+        # b=batch, i=input_depth, h=output_height, w=output_width, k,l=kernel dims, o=output_depth
+        kernels_gradient = np.einsum('bihwkl,bohw->oikl',
+                                     patches, output_gradient,
+                                     optimize=True)
+        kernels_gradient /= (self.input.shape[0] * output_gradient.shape[2] * output_gradient.shape[3])
 
+        # Compute input gradient using full convolution with flipped kernels
         flipped_kernels = np.flip(self.kernels, axis=(2, 3))
-        flipped_kernels = np.expand_dims(flipped_kernels, axis=(0, 3, 4))
 
+        # Pad output gradient to match input size
+        pad_h = kernel_size - 1
+        pad_w = kernel_size - 1
         padded_output_gradient = np.pad(output_gradient, (
-            (0, 0), (0, 0), (kernel_size - 1, kernel_size - 1), (kernel_size - 1, kernel_size - 1)))
+            (0, 0), (0, 0), (pad_h, pad_h), (pad_w, pad_w)), mode='constant')
 
+        # Extract patches from padded gradient
         grad_patches = self.extract_patches(padded_output_gradient, kernel_size)
-        grad_patches = np.expand_dims(grad_patches, axis=2)
 
-        input_gradient = np.sum(grad_patches * flipped_kernels, axis=(-2, -1))
+        # Convolve gradient patches with flipped kernels
+        # grad_patches: (batch, depth_out, h_in, w_in, k, k)
+        # flipped_kernels: (depth_out, depth_in, k, k)
+        # input_gradient should be: (batch, depth_in, h_in, w_in)
 
+        input_gradient = np.tensordot(grad_patches, flipped_kernels,
+                                     axes=([1, 4, 5], [0, 2, 3]))
+        # Result shape: (batch, h_in, w_in, depth_in) - need to transpose
+        input_gradient = np.moveaxis(input_gradient, -1, 1)  # Move depth_in to position 1
+
+        # Update parameters
         self.kernels = optimizer.update(self.kernels, kernels_gradient)
         self.biases = optimizer.update(self.biases, biases_gradient)
 

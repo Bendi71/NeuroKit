@@ -38,7 +38,6 @@ class NeuralNetwork(object):
             self.optimizer = SGD(**kwargs)
         elif optimizer_name == 'adam':
             self.optimizer = Adam(**kwargs)
-            raise ValueError("Optimizer not yet supported.")
         else:
             raise ValueError("Optimizer not supported.")
 
@@ -83,13 +82,12 @@ class NeuralNetwork(object):
 
             indices = np.arange(num_samples)
             np.random.shuffle(indices)
-            X = X[indices]
-            Y = Y[indices]
 
             for start in range(0, num_samples, batch_size):
                 end = min(start + batch_size, num_samples)
-                X_batch = X[start:end]
-                Y_batch = Y[start:end]
+                batch_indices = indices[start:end]
+                X_batch = X[batch_indices]
+                Y_batch = Y[batch_indices]
 
                 output = X_batch
                 for layer in self.layers:

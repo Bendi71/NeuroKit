@@ -10,31 +10,31 @@ class SGD:
 
 
 class Adam:
-    # FIXME: Implement Adam optimizer
     def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8):
         self.learning_rate = learning_rate
         self.beta1 = beta1
         self.beta2 = beta2
         self.epsilon = epsilon
-        self.m = None
-        self.v = None
-        self.t = 0
-
-    def initialize(self, shape):
-        self.m = np.zeros(shape)
-        self.v = np.zeros(shape)
+        self.m = {}  # Dictionary to store momentum for each parameter
+        self.v = {}  # Dictionary to store velocity for each parameter
+        self.t = {}  # Dictionary to store time step for each parameter
 
     def update(self, params, grads):
-        if self.m is None or self.v is None:
-            self.initialize(params.shape)
+        # Use id(params) as key to track separate state for each parameter array
+        param_id = id(params)
 
-        self.t += 1
+        if param_id not in self.m:
+            self.m[param_id] = np.zeros_like(params)
+            self.v[param_id] = np.zeros_like(params)
+            self.t[param_id] = 0
 
-        self.m = self.beta1 * self.m + (1 - self.beta1) * grads # type: ignore
-        self.v = self.beta2 * self.v + (1 - self.beta2) * (grads ** 2) # type: ignore
+        self.t[param_id] += 1
 
-        m_hat = self.m / (1 - self.beta1 ** self.t)
-        v_hat = self.v / (1 - self.beta2 ** self.t)
+        self.m[param_id] = self.beta1 * self.m[param_id] + (1 - self.beta1) * grads
+        self.v[param_id] = self.beta2 * self.v[param_id] + (1 - self.beta2) * (grads ** 2)
+
+        m_hat = self.m[param_id] / (1 - self.beta1 ** self.t[param_id])
+        v_hat = self.v[param_id] / (1 - self.beta2 ** self.t[param_id])
 
         updated_params = params - self.learning_rate * m_hat / (np.sqrt(v_hat) + self.epsilon)
 
