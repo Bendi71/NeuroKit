@@ -2,7 +2,6 @@ import numpy as np
 
 from .layer import Layer
 
-# FIXME: Fix backward propagation for MaxPooling
 
 class MaxPooling(Layer):
     def __init__(self, pool_size: int, stride: int):
@@ -39,17 +38,27 @@ class MaxPooling(Layer):
         pooled_height = (height - self.pool_size) // self.stride + 1
         pooled_width = (width - self.pool_size) // self.stride + 1
 
+        # Create windows using stride tricks (same as in forward pass)
+        shape = (batch_size, depth, pooled_height, pooled_width, self.pool_size, self.pool_size)
+        strides = (*self.input.strides[:2], self.stride * self.input.strides[2], self.stride * self.input.strides[3],
+                   *self.input.strides[2:])
+        windows = np.lib.stride_tricks.as_strided(self.input, shape=shape, strides=strides, writeable=False)
+
+        # Find max values and create mask (vectorized)
+        max_vals = np.max(windows, axis=(4, 5), keepdims=True)
+        mask = (windows == max_vals).astype(np.float32)
+
+        # Normalize mask (in case of ties, distribute gradient equally)
+        mask = mask / np.sum(mask, axis=(4, 5), keepdims=True)
+
+        # Multiply mask by output gradient
+        grad_windows = mask * output_gradient[:, :, :, :, np.newaxis, np.newaxis]
+
+        # Scatter gradients back to input positions
         for i in range(pooled_height):
             for j in range(pooled_width):
-                h_start, h_end = i * self.stride, i * self.stride + self.pool_size
-                w_start, w_end = j * self.stride, j * self.stride + self.pool_size
-
-                input_slice = self.input[:, :, h_start:h_end, w_start:w_end]
-
-                max_pool = np.max(input_slice, axis=(2, 3), keepdims=True)
-                mask = (input_slice == max_pool)
-
-                input_gradient[:, :, h_start:h_end, w_start:w_end] += mask * output_gradient[:, :, i, j][:, :, None,
-                                                                             None]
+                h_start = i * self.stride
+                w_start = j * self.stride
+                input_gradient[:, :, h_start:h_start + self.pool_size, w_start:w_start + self.pool_size] += grad_windows[:, :, i, j, :, :]
 
         return input_gradient
